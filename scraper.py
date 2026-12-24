@@ -1,4 +1,5 @@
 import os
+import json
 import asyncio
 import sqlite3
 import smtplib
@@ -12,23 +13,25 @@ from email.mime.multipart import MIMEMultipart
 from playwright.async_api import async_playwright
 from playwright_stealth import Stealth
 from bs4 import BeautifulSoup
+import gspread
+from google.oauth2.service_account import Credentials
 
+# 即時輸出終端機日誌至 GitHub Actions
 print = functools.partial(print, flush=True)
 
+# 定義台灣時區 (UTC+8)
 TAIWAN_TZ = timezone(timedelta(hours=8))
-DB_FILE = "videos.db"
-RECIPIENT_EMAIL = os.getenv("RECIPIENT_EMAIL", "edgedge0603@gmail.com")
-SENDER_EMAIL = os.getenv("SENDER_EMAIL")
-SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
-
 
 def get_taiwan_now():
     return datetime.now(TAIWAN_TZ)
 
-
 def get_taiwan_now_str(fmt="%Y-%m-%d %H:%M:%S"):
     return get_taiwan_now().strftime(fmt)
 
+DB_FILE = "videos.db"
+RECIPIENT_EMAIL = os.getenv("RECIPIENT_EMAIL", "edgedge0603@gmail.com")
+SENDER_EMAIL = os.getenv("SENDER_EMAIL")
+SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -65,8 +68,12 @@ def init_db():
     conn.commit()
     conn.close()
 
-
 def save_video(title, cover_url, tags, actress, video_url, release_date="", custom_created_at=None):
+    """
+    儲存影片至資料庫：
+    - 若為「符合條件的新影片」：寫入最新台灣時間，回傳 True（列入新收錄優先區）
+    - 若為「已收錄過的舊影片」：僅補齊缺漏欄位並保留原收錄時間，回傳 False
+    """
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
     clean_title = re.sub(r"\s+", " ", title).strip()
@@ -103,7 +110,6 @@ def save_video(title, cover_url, tags, actress, video_url, release_date="", cust
     finally:
         conn.close()
 
-
 def get_all_videos():
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
@@ -116,6 +122,68 @@ def get_all_videos():
     conn.close()
     return rows
 
+def sync_to_google_sheet(new_videos):
+    """智慧同步：自動新增遺漏影片，並更新已存在但資訊不完整的舊列"""
+    creds_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
+    sheet_id = os.getenv("GOOGLE_SHEET_ID")
+
+    if not creds_json or not sheet_id:
+        print("⚠️ 未設定 Google 試算表相關 Secrets，跳過試算表同步。")
+        return
+
+    try:
+        scope = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
+        creds_dict = json.loads(creds_json)
+        creds = Credentials.from_service_account_info(creds_dict, scopes=scope)
+        client = gspread.authorize(creds)
+
+        sheet = client.open_by_key(sheet_id).sheet1
+        existing_rows = sheet.get_all_values()
+
+        if not existing_rows:
+            sheet.append_row(["標題", "女優", "標籤", "發布日期(台灣時間)", "影片連結", "封面圖片", "爬取時間(台灣時間)"])
+            url_to_row_idx = {}
+            current_row_index = 2
+        else:
+            url_to_row_idx = {}
+            for idx, row in enumerate(existing_rows[1:], start=2):
+                for col in row:
+                    if str(col).startswith("http") and ("missav" in col or "jable" in col):
+                        url_to_row_idx[col.strip()] = (idx, row)
+                        break
+            current_row_index = len(existing_rows) + 1
+
+        all_videos = get_all_videos()
+        added_count = 0
+        updated_count = 0
+
+        for v in all_videos:
+            _, title, cover_url, tags, actress, video_url, release_date, created_at = v
+            image_formula = f'=IMAGE("{cover_url}")' if cover_url else ""
+            row_payload = [
+                title, actress or "未知", tags or "", release_date or "未知", video_url, image_formula, created_at
+            ]
+
+            if video_url not in url_to_row_idx:
+                sheet.append_row(row_payload, value_input_option="USER_ENTERED")
+                try:
+                    sheet.format(f"F{current_row_index}", {"textFormat": {"fontSize": 10}})
+                    sheet.update_row_height(current_row_index, 120)
+                except Exception:
+                    pass
+                current_row_index += 1
+                added_count += 1
+            else:
+                row_idx, old_row = url_to_row_idx[video_url]
+                old_actress = old_row[1] if len(old_row) > 1 else ""
+                old_tags = old_row[2] if len(old_row) > 2 else ""
+                if (old_actress in ["", "未知"] and actress not in ["", "未知"]) or (tags and old_tags != tags):
+                    sheet.update(f"A{row_idx}:G{row_idx}", [row_payload], value_input_option="USER_ENTERED")
+                    updated_count += 1
+
+        print(f"✅ Google 試算表同步完成：新增 {added_count} 筆、更新 {updated_count} 筆！")
+    except Exception as e:
+        print(f"❌ 同步 Google 試算表失敗: {e}")
 
 def generate_index_html():
     videos = get_all_videos()
@@ -134,6 +202,7 @@ def generate_index_html():
         except Exception:
             return False
 
+    # 雙層排序：1. 新收錄優先 -> 2. 上架時間由新到舊（未知排最後） -> 3. 收錄時間由新到舊
     def video_sort_key(v):
         vid_id, _, _, _, _, _, release_date, created_at = v
         is_new_flag = 1 if check_is_new(created_at) else 0
@@ -161,21 +230,30 @@ def generate_index_html():
         is_recent_new = check_is_new(crawled_full)
         new_badge_html = '<span class="new-badge">🆕 新收錄</span>' if is_recent_new else ""
 
+        safe_title_attr = html.escape(title.lower(), quote=True)
+        safe_title_text = html.escape(title)
+        safe_actress_attr = html.escape(actress_display.lower(), quote=True)
+        safe_actress_text = html.escape(actress_display)
+        safe_tags_attr = html.escape((tags or "").lower(), quote=True)
+        safe_tags_text = html.escape(tags or "無標籤")
+
         cards_html += f"""
-        <div class="card{' card-new' if is_recent_new else ''}" data-is-new="{1 if is_recent_new else 0}" data-title="{html.escape(title.lower(), quote=True)}" data-actress="{html.escape(actress_display.lower(), quote=True)}" data-tags="{html.escape((tags or '').lower(), quote=True)}" data-release="{release_date_str}" data-crawled="{crawled_full}">
+        <div class="card{' card-new' if is_recent_new else ''}" data-is-new="{1 if is_recent_new else 0}" data-title="{safe_title_attr}" data-actress="{safe_actress_attr}" data-tags="{safe_tags_attr}" data-release="{release_date_str}" data-crawled="{crawled_full}">
             <div class="img-wrapper">
                 {new_badge_html}
                 <img src="{cover_img}" alt="封面" loading="lazy" referrerpolicy="no-referrer">
             </div>
             <div class="card-body">
-                <div class="title" title="{html.escape(title, quote=True)}">{html.escape(title)}</div>
+                <div class="title" title="{safe_title_attr}">{safe_title_text}</div>
                 <div class="meta-row">
-                    <span class="badge actress-badge">👩 {html.escape(actress_display)}</span>
-                    <span class="date">📅 {release_date_str}</span>
+                    <span class="badge actress-badge">👩 {safe_actress_text}</span>
+                    <span class="date" title="影片上架/發行日期 (台灣時間)">📅 {release_date_str}</span>
                 </div>
                 <div class="crawled-time">🕒 收錄時間 (台灣): {crawled_full}</div>
-                <div class="tags">🏷️ {html.escape(tags or '無標籤')}</div>
-                <div class="footer"><a href="{video_url}" target="_blank" class="btn">前往觀看</a></div>
+                <div class="tags" title="{safe_tags_attr}">🏷️ {safe_tags_text}</div>
+                <div class="footer">
+                    <a href="{video_url}" target="_blank" class="btn">前往觀看</a>
+                </div>
             </div>
         </div>
         """
@@ -195,33 +273,43 @@ def generate_index_html():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <title>Jable & MissAv 影片自動典藏庫</title>
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>Jable & MissAv 影片自動典藏庫 - 台灣時間 (UTC+8)</title>
     <style>
         * {{ box-sizing: border-box; margin: 0; padding: 0; }}
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f19; color: #f8fafc; padding: 24px 16px; }}
         .header {{ text-align: center; margin-bottom: 24px; }}
         .header h1 {{ font-size: 1.8rem; color: #38bdf8; margin-bottom: 6px; }}
-        .build-time {{ font-size: 0.85rem; color: #38bdf8; margin-top: 6px; }}
+        .header p {{ color: #94a3b8; font-size: 0.9rem; }}
+        .build-time {{ font-size: 0.85rem; color: #38bdf8; margin-top: 6px; font-weight: 500; }}
         .filter-panel {{ max-width: 1400px; margin: 0 auto 28px; background: #1e293b; padding: 18px; border-radius: 12px; display: flex; flex-direction: column; gap: 14px; }}
         .filter-row {{ display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }}
         .filter-item {{ display: flex; align-items: center; gap: 8px; }}
-        .filter-item select, .search-box {{ background: #0f172a; border: 1px solid #334155; color: #f1f5f9; padding: 8px 12px; border-radius: 6px; }}
-        .checkbox-container {{ display: flex; flex-wrap: wrap; gap: 10px; background: #0f172a; padding: 10px 14px; border-radius: 6px; max-height: 140px; overflow-y: auto; flex: 1; }}
-        .checkbox-label {{ font-size: 0.85rem; color: #cbd5e1; display: flex; align-items: center; gap: 4px; }}
-        .reset-btn {{ background: #475569; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; }}
+        .filter-item label {{ font-size: 0.85rem; color: #94a3b8; white-space: nowrap; }}
+        .filter-item select, .search-box {{ background: #0f172a; border: 1px solid #334155; color: #f1f5f9; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; outline: none; }}
+        .search-box {{ width: 280px; }}
+        .checkbox-container {{ display: flex; flex-wrap: wrap; gap: 10px; background: #0f172a; padding: 10px 14px; border-radius: 6px; border: 1px solid #334155; max-height: 140px; overflow-y: auto; flex: 1; }}
+        .checkbox-label {{ font-size: 0.85rem; color: #cbd5e1; display: flex; align-items: center; gap: 4px; cursor: pointer; }}
+        .reset-btn {{ background: #475569; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }}
+        .reset-btn:hover {{ background: #64748b; }}
         .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; max-width: 1400px; margin: 0 auto; }}
-        .card {{ background: #1e293b; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; border: 1px solid transparent; }}
-        .card-new {{ border-color: #38bdf8; }}
-        .img-wrapper {{ position: relative; height: 180px; background: #334155; }}
+        .card {{ background: #1e293b; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; border: 1px solid transparent; transition: transform 0.2s; }}
+        .card:hover {{ transform: translateY(-4px); }}
+        .card-new {{ border-color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.25); }}
+        .img-wrapper {{ position: relative; width: 100%; height: 180px; background: #334155; }}
         .img-wrapper img {{ width: 100%; height: 100%; object-fit: cover; }}
         .new-badge {{ position: absolute; top: 8px; left: 8px; background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; }}
         .card-body {{ padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }}
-        .title {{ font-size: 0.95rem; font-weight: 600; }}
-        .meta-row {{ display: flex; justify-content: space-between; font-size: 0.75rem; }}
-        .actress-badge {{ background: #0284c7; color: #fff; padding: 2px 8px; border-radius: 4px; }}
-        .crawled-time, .tags {{ font-size: 0.75rem; color: #94a3b8; }}
+        .title {{ font-size: 0.95rem; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
+        .meta-row {{ display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; }}
+        .actress-badge {{ background: #0284c7; color: #fff; padding: 2px 8px; border-radius: 4px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+        .date {{ color: #94a3b8; }}
+        .crawled-time {{ font-size: 0.72rem; color: #64748b; }}
+        .tags {{ font-size: 0.75rem; color: #94a3b8; background: #0f172a; padding: 4px 8px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
         .footer {{ display: flex; justify-content: flex-end; margin-top: auto; }}
         .btn {{ background: #0284c7; color: #fff; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 0.85rem; }}
+        .btn:hover {{ background: #0369a1; }}
         .empty-msg {{ text-align: center; grid-column: 1 / -1; color: #94a3b8; padding: 40px; display: none; }}
     </style>
 </head>
@@ -234,8 +322,8 @@ def generate_index_html():
     <div class="filter-panel">
         <div class="filter-row">
             <div class="filter-item">
-                <label for="search-input">🔍 搜尋:</label>
-                <input type="text" id="search-input" class="search-box" placeholder="番號、片名或女優">
+                <label for="search-input">🔍 番號/片名搜尋:</label>
+                <input type="text" id="search-input" class="search-box" placeholder="輸入番號、片名或女優 (例: IPZZ-963)">
             </div>
             <button class="reset-btn" onclick="resetFilters()">重設條件</button>
         </div>
@@ -244,13 +332,13 @@ def generate_index_html():
         </div>
         <div class="filter-row">
             <div class="filter-item">
-                <label for="actress-select">女優:</label>
+                <label for="actress-select">女優篩選:</label>
                 <select id="actress-select"><option value="">全部女優</option>{actress_options}</select>
             </div>
             <div class="filter-item">
-                <label for="sort-select">排序:</label>
+                <label for="sort-select">排序方式:</label>
                 <select id="sort-select">
-                    <option value="new-release-desc" selected>新收錄優先 → 上架時間由新到舊</option>
+                    <option value="new-release-desc" selected>新收錄優先 → 上架時間由新到舊 (預設)</option>
                     <option value="crawled-desc">收錄時間：最新 → 最舊</option>
                     <option value="crawled-asc">收錄時間：最舊 → 最新</option>
                     <option value="release-desc">影片上架：最新 → 最舊</option>
@@ -300,231 +388,4 @@ def generate_index_html():
                 const rA = a.dataset.release || '', rB = b.dataset.release || '';
                 const vA = (rA && rA !== '未知') ? rA : '0000-00-00';
                 const vB = (rB && rB !== '未知') ? rB : '0000-00-00';
-                if (mode === 'new-release-desc') return (isNewB - isNewA) || vB.localeCompare(vA) || cB.localeCompare(cA);
-                if (mode === 'crawled-desc') return cB.localeCompare(cA);
-                if (mode === 'crawled-asc') return cA.localeCompare(cB);
-                if (mode === 'release-desc') return vB.localeCompare(vA) || cB.localeCompare(cA);
-                if (mode === 'release-asc') return vA.localeCompare(vB) || cA.localeCompare(cB);
-                return 0;
-            }});
-            sorted.forEach(card => grid.appendChild(card));
-        }}
-
-        function resetFilters() {{
-            searchInput.value = '';
-            keywordCheckboxes.forEach(cb => cb.checked = false);
-            actressSelect.value = '';
-            sortSelect.value = 'new-release-desc';
-            applySort();
-            applyFilter();
-        }}
-
-        searchInput.addEventListener('input', applyFilter);
-        keywordCheckboxes.forEach(cb => cb.addEventListener('change', applyFilter));
-        actressSelect.addEventListener('change', applyFilter);
-        sortSelect.addEventListener('change', () => {{ applySort(); applyFilter(); }});
-        applySort();
-        applyFilter();
-    </script>
-</body>
-</html>"""
-    with open("index.html", "w", encoding="utf-8") as f:
-        f.write(html_content)
-    print(f"✅ 已產出 index.html（共 {len(videos)} 部，台灣時間: {current_build_time}）")
-
-
-def send_email_report(new_videos):
-    if not new_videos or not SENDER_EMAIL or not SENDER_PASSWORD:
-        return
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"【每日影片爬蟲報告】今日新發現 {len(new_videos)} 部符合條件的影片"
-    msg["From"] = SENDER_EMAIL
-    msg["To"] = RECIPIENT_EMAIL
-    items_html = "".join([
-        f'<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:12px;">'
-        f'<img src="{v["cover_url"]}" style="width:160px;height:100px;object-fit:cover;" referrerpolicy="no-referrer">'
-        f'<h4>{html.escape(v["title"])} ({html.escape(v["actress"])})</h4>'
-        f'<a href="{v["video_url"]}" target="_blank">前往觀看</a></div>'
-        for v in new_videos
-    ])
-    msg.attach(MIMEText(f"<h2>更新通知 ({get_taiwan_now_str()})</h2>{items_html}", "html", "utf-8"))
-    try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-            server.login(SENDER_EMAIL, SENDER_PASSWORD)
-            server.sendmail(SENDER_EMAIL, RECIPIENT_EMAIL, msg.as_string())
-        print("✅ 郵件寄送成功！")
-    except Exception as e:
-        print(f"❌ 郵件寄送失敗: {e}")
-
-
-async def is_cf_challenge(page):
-    try:
-        title = (await page.title()).lower()
-        if any(k in title for k in ["just a moment", "請稍候", "请稍候", "checking your browser", "challenge"]):
-            return True
-        if await page.locator('#challenge-running, #challenge-form, #cf-turnstile, iframe[src*="challenges.cloudflare.com"]').count() > 0:
-            return True
-        return False
-    except Exception:
-        return False
-
-
-async def wait_until_cf_cleared(page, max_wait_sec=45):
-    for _ in range(max_wait_sec):
-        if not await is_cf_challenge(page):
-            if await page.locator('.video-img-box, a[href*="/videos/"], h1, h4').count() > 0:
-                return True
-        await page.wait_for_timeout(1000)
-    return not await is_cf_challenge(page)
-
-
-async def safe_navigate(page, url, is_category=True, max_retries=2):
-    for attempt in range(1, max_retries + 1):
-        try:
-            await page.goto(url, timeout=60000, wait_until="domcontentloaded")
-            cleared = await wait_until_cf_cleared(page, max_wait_sec=40)
-            if is_category:
-                try:
-                    await page.wait_for_selector('.video-img-box, a[href*="/videos/"], div.col-6', timeout=15000)
-                except Exception:
-                    pass
-            await page.wait_for_timeout(2000)
-            if cleared:
-                return True
-        except Exception as e:
-            print(f"    ⚠️ 導航失敗 ({url}, 第 {attempt} 次): {e}")
-        await page.wait_for_timeout(3000)
-    return False
-
-
-def extract_field_after_label(soup, label):
-    pattern = re.compile(rf"{label}\s*[:：]")
-    for node in soup.find_all(string=pattern):
-        container = node.find_parent(["div", "p", "li", "tr", "section"]) or node.parent
-        if container:
-            links = [a.get_text(strip=True) for a in container.find_all("a") if a.get_text(strip=True)]
-            if links:
-                return ", ".join(list(dict.fromkeys(links)))
-            m = re.search(rf"{label}\s*[:：]\s*(.+)", container.get_text(" ", strip=True))
-            if m:
-                return re.split(r"\s+(?:類型|女優|番號|標籤|發行日期|發布日期)[:：]", m.group(1).strip())[0].strip()
-    return ""
-
-
-def extract_release_date(soup, card_sub_title=""):
-    for label in ["發行日期", "發布日期", "上映日期"]:
-        val = extract_field_after_label(soup, label)
-        m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", val)
-        if m:
-            return m.group(1).replace("/", "-")
-    for container in soup.select(".info-header, .video-info, .header-tags"):
-        m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", container.get_text(" ", strip=True))
-        if m:
-            return m.group(1).replace("/", "-")
-    m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", card_sub_title)
-    return m.group(1).replace("/", "-") if m else ""
-
-
-async def run_scraper():
-    init_db()
-    jable_target_paths = ["/tags/pantyhose/", "/tags/black-pantyhose/", "/tags/footjob/"]
-    target_genre_keywords = ["ol", "絲襪", "丝袜", "腳交", "脚交", "足交", "戀足", "恋足", "pantyhose", "footjob"]
-    seen_urls = set()
-    newly_added_videos = []
-    run_base_time_str = get_taiwan_now_str()
-
-    async with Stealth().use_async(async_playwright()) as p:
-        browser = await p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled", "--no-sandbox"])
-        try:
-            context = await browser.new_context(
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                viewport={"width": 1920, "height": 1080},
-                locale="zh-TW",
-                timezone_id="Asia/Taipei",
-            )
-            page = await context.new_page()
-            await safe_navigate(page, "https://jable.tv/", is_category=False)
-
-            for page_num in range(1, 3):
-                target_url = "https://jable.tv/categories/chinese-subtitle/" if page_num == 1 else f"https://jable.tv/categories/chinese-subtitle/{page_num}/"
-                if not await safe_navigate(page, target_url, is_category=True):
-                    continue
-                soup = BeautifulSoup(await page.content(), "html.parser")
-                for box in soup.select(".video-img-box"):
-                    link_elem = box.find("a", href=True)
-                    if not link_elem or "/videos/" not in link_elem["href"]:
-                        continue
-                    full_url = link_elem["href"] if link_elem["href"].startswith("http") else f"https://jable.tv{link_elem['href']}"
-                    if full_url in seen_urls:
-                        continue
-                    seen_urls.add(full_url)
-                    sub = box.select_one(".sub-title, .inactive-color")
-                    card_sub = sub.get_text(strip=True) if sub else ""
-                    await page.wait_for_timeout(random.randint(1200, 2500))
-                    await safe_navigate(page, full_url, is_category=False)
-                    detail = BeautifulSoup(await page.content(), "html.parser")
-                    title_elem = detail.select_one("h4") or detail.select_one("h1") or detail.find("title")
-                    video_title = title_elem.text.strip().replace(" - Jable.tv", "").strip() if title_elem else "未知標題"
-                    img_meta = detail.select_one('meta[property="og:image"]')
-                    cover_url = img_meta.get("content") if img_meta else ""
-                    actress_name = video_title.split()[-1].strip() if video_title.split() else "未知"
-                    release_date = extract_release_date(detail, card_sub)
-                    tags_list, has_target = [], False
-                    for a_elem in detail.select("h5.tags.h6-md a[href]"):
-                        txt = a_elem.text.strip()
-                        if txt and "此作品曾在本站上傳" not in txt:
-                            tags_list.append(txt)
-                        if any(path in a_elem.get("href", "") for path in jable_target_paths):
-                            has_target = True
-                    if has_target:
-                        tags_str = ", ".join(tags_list) if tags_list else "一般"
-                        if save_video(video_title, cover_url, tags_str, actress_name, full_url, release_date, run_base_time_str):
-                            newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": full_url})
-
-            for page_num in range(1, 3):
-                missav_url = "https://missav.ws/dm278/chinese-subtitle" if page_num == 1 else f"https://missav.ws/dm278/chinese-subtitle?page={page_num}"
-                if not await safe_navigate(page, missav_url, is_category=True):
-                    continue
-                soup = BeautifulSoup(await page.content(), "html.parser")
-                urls = []
-                for a in soup.find_all("a", href=True):
-                    href = a["href"].strip()
-                    if any(p in href for p in ["/genres/", "/tags/", "/actresses/", "/actress/", "login", "search", "page="]):
-                        continue
-                    if re.search(r"[a-zA-Z0-9]+-\d+", href):
-                        full_url = (href if href.startswith("http") else f"https://missav.ws/{href.lstrip('/')}").split("?")[0].rstrip("/")
-                        if full_url not in seen_urls:
-                            seen_urls.add(full_url)
-                            urls.append(full_url)
-                for video_url in urls:
-                    try:
-                        await page.wait_for_timeout(random.randint(1000, 2000))
-                        await safe_navigate(page, video_url, is_category=False)
-                        detail = BeautifulSoup(await page.content(), "html.parser")
-                        for tag in detail.find_all(["header", "footer"]):
-                            tag.decompose()
-                        title_elem = detail.select_one("h1") or detail.find("title")
-                        video_title = title_elem.text.strip().replace(" - MissAV", "").strip() if title_elem else "未知標題"
-                        img_meta = detail.select_one('meta[property="og:image"]')
-                        cover_url = img_meta.get("content") if img_meta else ""
-                        actress_name = extract_field_after_label(detail, "女優") or "未知"
-                        release_date = extract_release_date(detail)
-                        tags_str = extract_field_after_label(detail, "類型") or "一般"
-                        matched = any(kw in tags_str.lower() for kw in target_genre_keywords) or any(
-                            slug in g.get("href", "").lower()
-                            for g in detail.select('a[href*="/genres/"]')
-                            for slug in ["/ol", "/pantyhose", "/black-pantyhose", "/footjob", "/feet"]
-                        )
-                        if matched and save_video(video_title, cover_url, tags_str, actress_name, video_url, release_date, run_base_time_str):
-                            newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": video_url})
-                    except Exception:
-                        continue
-
-            generate_index_html()
-            send_email_report(newly_added_videos)
-        finally:
-            await browser.close()
-
-
-if __name__ == "__main__":
-    asyncio.run(run_scraper())
+                if (mode === 'new-release-desc') return (isNewB - isNew
