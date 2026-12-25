@@ -62,6 +62,7 @@ def init_db():
            OR video_url LIKE '%/actresses/%'
            OR video_url = 'https://missav.ws/chinese-subtitle'
            OR video_url = 'https://missav.ws/dm278/chinese-subtitle'
+           OR video_url = 'https://missav.ws/dm635/release'
            OR title = '未知標題'
            OR title = ''
     """)
@@ -582,6 +583,10 @@ async def run_scraper():
     init_db()
     jable_target_paths = ["/tags/pantyhose/", "/tags/black-pantyhose/", "/tags/footjob/"]
     target_genre_keywords = ["ol", "絲襪", "丝袜", "腳交", "脚交", "足交", "戀足", "恋足", "pantyhose", "footjob"]
+    missav_sources = [
+        ("中文字幕", "https://missav.ws/dm278/chinese-subtitle"),
+        ("最新發售", "https://missav.ws/dm635/release"),
+    ]
     seen_urls = set()
     newly_added_videos = []
     run_base_time_str = get_taiwan_now_str()
@@ -660,66 +665,67 @@ async def run_scraper():
                         print(f"    ⚠️ 解析 Jable 內頁失敗 ({full_url}): {e}")
                         continue
 
-            # 2. 爬取 MissAv (第 1 頁與第 2 頁)
-            print(f"🌐 [{get_taiwan_now_str()}] 開始掃描 MissAv (https://missav.ws/dm278/chinese-subtitle)...")
-            for page_num in range(1, 3):
-                missav_url = "https://missav.ws/dm278/chinese-subtitle" if page_num == 1 else f"https://missav.ws/dm278/chinese-subtitle?page={page_num}"
-                print(f"正在掃描 MissAv 第 {page_num}/2 頁: {missav_url}")
-                if not await safe_navigate(page, missav_url, is_category=True, max_retries=2):
-                    print(f"  ❌ 無法進入 MissAv 第 {page_num} 頁，跳過該頁")
-                    continue
-                for _ in range(4):
-                    await page.evaluate("window.scrollTo(0, document.body.scrollHeight);")
-                    await page.wait_for_timeout(1500)
-                soup = BeautifulSoup(await page.content(), "html.parser")
-                urls = []
-                for a in soup.find_all("a", href=True):
-                    href = a["href"].strip()
-                    if any(p in href for p in ["/genres/", "/tags/", "/actresses/", "/actress/", "/makers/", "/series/", "login", "search", "page="]):
+            # 2. 爬取 MissAv (中文字幕 + 最新發售，各前 2 頁)
+            for source_name, base_url in missav_sources:
+                print(f"🌐 [{get_taiwan_now_str()}] 開始掃描 MissAv [{source_name}] ({base_url})...")
+                for page_num in range(1, 3):
+                    missav_url = base_url if page_num == 1 else f"{base_url}?page={page_num}"
+                    print(f"正在掃描 MissAv [{source_name}] 第 {page_num}/2 頁: {missav_url}")
+                    if not await safe_navigate(page, missav_url, is_category=True, max_retries=2):
+                        print(f"  ❌ 無法進入 MissAv [{source_name}] 第 {page_num} 頁，跳過該頁")
                         continue
-                    if re.search(r"[a-zA-Z0-9]+-\d+", href):
-                        full_url = (href if href.startswith("http") else f"https://missav.ws/{href.lstrip('/')}").split("?")[0].rstrip("/")
-                        if full_url not in seen_urls:
-                            seen_urls.add(full_url)
-                            urls.append(full_url)
-                print(f"  -> MissAv 第 {page_num} 頁精準辨識出 {len(urls)} 部待檢查影片")
-
-                for video_url in urls:
-                    try:
-                        await page.wait_for_timeout(random.randint(1000, 2000))
-                        if not await safe_navigate(page, video_url, is_category=False, max_retries=2):
+                    for _ in range(4):
+                        await page.evaluate("window.scrollTo(0, document.body.scrollHeight);")
+                        await page.wait_for_timeout(1500)
+                    soup = BeautifulSoup(await page.content(), "html.parser")
+                    urls = []
+                    for a in soup.find_all("a", href=True):
+                        href = a["href"].strip()
+                        if any(p in href for p in ["/genres/", "/tags/", "/actresses/", "/actress/", "/makers/", "/series/", "login", "search", "page="]):
                             continue
-                        detail = BeautifulSoup(await page.content(), "html.parser")
-                        for tag in detail.find_all(["header", "footer"]):
-                            tag.decompose()
-                        title_elem = detail.select_one("h1") or detail.find("title")
-                        video_title = title_elem.text.strip().replace(" - MissAV", "").replace(" - MissAV.com", "").strip() if title_elem else "未知標題"
-                        img_meta = detail.select_one('meta[property="og:image"]') or detail.select_one('meta[name="twitter:image"]')
-                        cover_url = img_meta.get("content") if img_meta else ""
-                        if not cover_url:
-                            v_tag = detail.find("video")
-                            if v_tag and v_tag.get("poster"):
-                                cover_url = v_tag["poster"]
-                        actress_name = extract_field_after_label(detail, "女優") or "未知"
-                        release_date = extract_missav_release_date(detail)
-                        tags_str = extract_field_after_label(detail, "類型") or "一般"
+                        if re.search(r"[a-zA-Z0-9]+-\d+", href):
+                            full_url = (href if href.startswith("http") else f"https://missav.ws/{href.lstrip('/')}").split("?")[0].rstrip("/")
+                            if full_url not in seen_urls:
+                                seen_urls.add(full_url)
+                                urls.append(full_url)
+                    print(f"  -> MissAv [{source_name}] 第 {page_num} 頁精準辨識出 {len(urls)} 部待檢查影片")
 
-                        matched = any(kw in tags_str.lower() for kw in target_genre_keywords) or any(
-                            slug in g.get("href", "").lower()
-                            for g in detail.select('a[href*="/genres/"]')
-                            for slug in ["/ol", "/pantyhose", "/black-pantyhose", "/footjob", "/feet"]
-                        )
-                        if matched:
-                            if save_video(video_title, cover_url, tags_str, actress_name, video_url, release_date, run_base_time_str):
-                                newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": video_url, "release_date": release_date})
-                                print(f"  🆕 [MissAv 新收錄置頂] {video_title} (女優: {actress_name}) (發布: {release_date or '未知'}) (類型: {tags_str})")
+                    for video_url in urls:
+                        try:
+                            await page.wait_for_timeout(random.randint(1000, 2000))
+                            if not await safe_navigate(page, video_url, is_category=False, max_retries=2):
+                                continue
+                            detail = BeautifulSoup(await page.content(), "html.parser")
+                            for tag in detail.find_all(["header", "footer"]):
+                                tag.decompose()
+                            title_elem = detail.select_one("h1") or detail.find("title")
+                            video_title = title_elem.text.strip().replace(" - MissAV", "").replace(" - MissAV.com", "").strip() if title_elem else "未知標題"
+                            img_meta = detail.select_one('meta[property="og:image"]') or detail.select_one('meta[name="twitter:image"]')
+                            cover_url = img_meta.get("content") if img_meta else ""
+                            if not cover_url:
+                                v_tag = detail.find("video")
+                                if v_tag and v_tag.get("poster"):
+                                    cover_url = v_tag["poster"]
+                            actress_name = extract_field_after_label(detail, "女優") or "未知"
+                            release_date = extract_missav_release_date(detail)
+                            tags_str = extract_field_after_label(detail, "類型") or "一般"
+
+                            matched = any(kw in tags_str.lower() for kw in target_genre_keywords) or any(
+                                slug in g.get("href", "").lower()
+                                for g in detail.select('a[href*="/genres/"]')
+                                for slug in ["/ol", "/pantyhose", "/black-pantyhose", "/footjob", "/feet"]
+                            )
+                            if matched:
+                                if save_video(video_title, cover_url, tags_str, actress_name, video_url, release_date, run_base_time_str):
+                                    newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": video_url, "release_date": release_date})
+                                    print(f"  🆕 [MissAv-{source_name} 新收錄置頂] {video_title} (女優: {actress_name}) (發布: {release_date or '未知'}) (類型: {tags_str})")
+                                else:
+                                    print(f"  📌 [MissAv-{source_name} 已存在] {video_title}")
                             else:
-                                print(f"  📌 [MissAv 已存在] {video_title}")
-                        else:
-                            print(f"  ⚪ [MissAv 未符合] {video_title} (類型: {tags_str})")
-                    except Exception as e:
-                        print(f"    ⚠️ 解析 MissAv 內頁失敗 ({video_url}): {e}")
-                        continue
+                                print(f"  ⚪ [MissAv-{source_name} 未符合] {video_title} (類型: {tags_str})")
+                        except Exception as e:
+                            print(f"    ⚠️ 解析 MissAv 內頁失敗 ({video_url}): {e}")
+                            continue
 
             print(f"✅ 雙平台爬取結束！本次新收錄並置頂 {len(newly_added_videos)} 部影片")
             sync_to_google_sheet(newly_added_videos)
