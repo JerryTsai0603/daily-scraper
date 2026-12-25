@@ -267,7 +267,7 @@ def generate_index_html():
         for tag in sorted(all_tags_set)
     ]) or '<span style="color:#94a3b8;font-size:0.85rem;">尚無標籤資料</span>'
 
-    html_content = f"""<!DOCTYPE html>
+    html_template = """<!DOCTYPE html>
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
@@ -277,47 +277,47 @@ def generate_index_html():
     <meta http-equiv="Expires" content="0">
     <title>Jable & MissAv 影片自動典藏庫 - 台灣時間 (UTC+8)</title>
     <style>
-        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f19; color: #f8fafc; padding: 24px 16px; }}
-        .header {{ text-align: center; margin-bottom: 24px; }}
-        .header h1 {{ font-size: 1.8rem; color: #38bdf8; margin-bottom: 6px; }}
-        .header p {{ color: #94a3b8; font-size: 0.9rem; }}
-        .build-time {{ font-size: 0.85rem; color: #38bdf8; margin-top: 6px; font-weight: 500; }}
-        .filter-panel {{ max-width: 1400px; margin: 0 auto 28px; background: #1e293b; padding: 18px; border-radius: 12px; display: flex; flex-direction: column; gap: 14px; }}
-        .filter-row {{ display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }}
-        .filter-item {{ display: flex; align-items: center; gap: 8px; }}
-        .filter-item label {{ font-size: 0.85rem; color: #94a3b8; white-space: nowrap; }}
-        .filter-item select, .search-box {{ background: #0f172a; border: 1px solid #334155; color: #f1f5f9; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; outline: none; }}
-        .search-box {{ width: 280px; }}
-        .checkbox-container {{ display: flex; flex-wrap: wrap; gap: 10px; background: #0f172a; padding: 10px 14px; border-radius: 6px; border: 1px solid #334155; max-height: 140px; overflow-y: auto; flex: 1; }}
-        .checkbox-label {{ font-size: 0.85rem; color: #cbd5e1; display: flex; align-items: center; gap: 4px; cursor: pointer; }}
-        .reset-btn {{ background: #475569; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }}
-        .reset-btn:hover {{ background: #64748b; }}
-        .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; max-width: 1400px; margin: 0 auto; }}
-        .card {{ background: #1e293b; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; border: 1px solid transparent; transition: transform 0.2s; }}
-        .card:hover {{ transform: translateY(-4px); }}
-        .card-new {{ border-color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.25); }}
-        .img-wrapper {{ position: relative; width: 100%; height: 180px; background: #334155; }}
-        .img-wrapper img {{ width: 100%; height: 100%; object-fit: cover; }}
-        .new-badge {{ position: absolute; top: 8px; left: 8px; background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; }}
-        .card-body {{ padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }}
-        .title {{ font-size: 0.95rem; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
-        .meta-row {{ display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; }}
-        .actress-badge {{ background: #0284c7; color: #fff; padding: 2px 8px; border-radius: 4px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-        .date {{ color: #94a3b8; }}
-        .crawled-time {{ font-size: 0.72rem; color: #64748b; }}
-        .tags {{ font-size: 0.75rem; color: #94a3b8; background: #0f172a; padding: 4px 8px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-        .footer {{ display: flex; justify-content: flex-end; margin-top: auto; }}
-        .btn {{ background: #0284c7; color: #fff; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 0.85rem; }}
-        .btn:hover {{ background: #0369a1; }}
-        .empty-msg {{ text-align: center; grid-column: 1 / -1; color: #94a3b8; padding: 40px; display: none; }}
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f19; color: #f8fafc; padding: 24px 16px; }
+        .header { text-align: center; margin-bottom: 24px; }
+        .header h1 { font-size: 1.8rem; color: #38bdf8; margin-bottom: 6px; }
+        .header p { color: #94a3b8; font-size: 0.9rem; }
+        .build-time { font-size: 0.85rem; color: #38bdf8; margin-top: 6px; font-weight: 500; }
+        .filter-panel { max-width: 1400px; margin: 0 auto 28px; background: #1e293b; padding: 18px; border-radius: 12px; display: flex; flex-direction: column; gap: 14px; }
+        .filter-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+        .filter-item { display: flex; align-items: center; gap: 8px; }
+        .filter-item label { font-size: 0.85rem; color: #94a3b8; white-space: nowrap; }
+        .filter-item select, .search-box { background: #0f172a; border: 1px solid #334155; color: #f1f5f9; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; outline: none; }
+        .search-box { width: 280px; }
+        .checkbox-container { display: flex; flex-wrap: wrap; gap: 10px; background: #0f172a; padding: 10px 14px; border-radius: 6px; border: 1px solid #334155; max-height: 140px; overflow-y: auto; flex: 1; }
+        .checkbox-label { font-size: 0.85rem; color: #cbd5e1; display: flex; align-items: center; gap: 4px; cursor: pointer; }
+        .reset-btn { background: #475569; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .reset-btn:hover { background: #64748b; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; max-width: 1400px; margin: 0 auto; }
+        .card { background: #1e293b; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; border: 1px solid transparent; transition: transform 0.2s; }
+        .card:hover { transform: translateY(-4px); }
+        .card-new { border-color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.25); }
+        .img-wrapper { position: relative; width: 100%; height: 180px; background: #334155; }
+        .img-wrapper img { width: 100%; height: 100%; object-fit: cover; }
+        .new-badge { position: absolute; top: 8px; left: 8px; background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; }
+        .card-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+        .title { font-size: 0.95rem; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; }
+        .actress-badge { background: #0284c7; color: #fff; padding: 2px 8px; border-radius: 4px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .date { color: #94a3b8; }
+        .crawled-time { font-size: 0.72rem; color: #64748b; }
+        .tags { font-size: 0.75rem; color: #94a3b8; background: #0f172a; padding: 4px 8px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .footer { display: flex; justify-content: flex-end; margin-top: auto; }
+        .btn { background: #0284c7; color: #fff; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 0.85rem; }
+        .btn:hover { background: #0369a1; }
+        .empty-msg { text-align: center; grid-column: 1 / -1; color: #94a3b8; padding: 40px; display: none; }
     </style>
 </head>
 <body>
     <div class="header">
         <h1>Jable & MissAv 影片自動典藏庫</h1>
-        <p>目前庫存 <span id="total-count">{len(videos)}</span> 部影片 | 篩選顯示 <span id="visible-count">{len(videos)}</span> 部</p>
-        <div class="build-time">🕒 最後更新時間 (台灣時間): {current_build_time}</div>
+        <p>目前庫存 <span id="total-count">{total_count}</span> 部影片 | 篩選顯示 <span id="visible-count">{visible_count}</span> 部</p>
+        <div class="build-time">🕒 最後更新時間 (台灣時間): {build_time}</div>
     </div>
     <div class="filter-panel">
         <div class="filter-row">
@@ -361,12 +361,12 @@ def generate_index_html():
         const grid = document.getElementById('video-grid');
         const cards = Array.from(document.querySelectorAll('.card'));
 
-        function applyFilter() {{
+        function applyFilter() {
             const query = searchInput.value.trim().toLowerCase();
             const selectedKeywords = Array.from(keywordCheckboxes).filter(cb => cb.checked).map(cb => cb.value.toLowerCase());
             const actressVal = actressSelect.value.trim().toLowerCase();
             let visible = 0;
-            cards.forEach(card => {{
+            cards.forEach(card => {
                 const title = card.dataset.title || '';
                 const actress = card.dataset.actress || '';
                 const tags = card.dataset.tags || '';
@@ -375,17 +375,358 @@ def generate_index_html():
                     && (!actressVal || actress.includes(actressVal));
                 card.style.display = ok ? 'flex' : 'none';
                 if (ok) visible++;
-            }});
+            });
             visibleCountSpan.textContent = visible;
             emptyMsg.style.display = visible === 0 ? 'block' : 'none';
-        }}
+        }
 
-        function applySort() {{
+        function applySort() {
             const mode = sortSelect.value;
-            const sorted = cards.slice().sort((a, b) => {{
+            const sorted = cards.slice().sort((a, b) => {
                 const isNewA = Number(a.dataset.isNew || 0), isNewB = Number(b.dataset.isNew || 0);
                 const cA = a.dataset.crawled || '', cB = b.dataset.crawled || '';
                 const rA = a.dataset.release || '', rB = b.dataset.release || '';
                 const vA = (rA && rA !== '未知') ? rA : '0000-00-00';
                 const vB = (rB && rB !== '未知') ? rB : '0000-00-00';
-                if (mode === 'new-release-desc') return (isNewB - isNew
+                if (mode === 'new-release-desc') return (isNewB - isNewA) || vB.localeCompare(vA) || cB.localeCompare(cA);
+                if (mode === 'crawled-desc') return cB.localeCompare(cA);
+                if (mode === 'crawled-asc') return cA.localeCompare(cB);
+                if (mode === 'release-desc') return vB.localeCompare(vA) || cB.localeCompare(cA);
+                if (mode === 'release-asc') return vA.localeCompare(vB) || cA.localeCompare(cB);
+                return 0;
+            });
+            sorted.forEach(card => grid.appendChild(card));
+        }
+
+        function resetFilters() {
+            searchInput.value = '';
+            keywordCheckboxes.forEach(cb => cb.checked = false);
+            actressSelect.value = '';
+            sortSelect.value = 'new-release-desc';
+            applySort();
+            applyFilter();
+        }
+
+        searchInput.addEventListener('input', applyFilter);
+        keywordCheckboxes.forEach(cb => cb.addEventListener('change', applyFilter));
+        actressSelect.addEventListener('change', applyFilter);
+        sortSelect.addEventListener('change', () => { applySort(); applyFilter(); });
+        applySort();
+        applyFilter();
+    </script>
+</body>
+</html>
+"""
+
+    html_content = (
+        html_template
+        .replace("{total_count}", str(len(videos)))
+        .replace("{visible_count}", str(len(videos)))
+        .replace("{build_time}", current_build_time)
+        .replace("{checkboxes_html}", checkboxes_html)
+        .replace("{actress_options}", actress_options)
+        .replace("{cards_html}", cards_html)
+    )
+
+    with open("index.html", "w", encoding="utf-8") as f:
+        f.write(html_content)
+    print(f"✅ 已產出 index.html（共 {len(videos)} 部，台灣時間: {current_build_time}）")
+
+def send_email_report(new_videos):
+    if not new_videos or not SENDER_EMAIL or not SENDER_PASSWORD:
+        return
+    sorted_new = sorted(
+        new_videos,
+        key=lambda x: x.get("release_date") if (x.get("release_date") and x.get("release_date") != "未知") else "0000-00-00",
+        reverse=True
+    )
+    items_html = "".join([
+        f'<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:12px;">'
+        f'<img src="{v["cover_url"]}" style="width:160px;height:100px;object-fit:cover;border-radius:4px;" referrerpolicy="no-referrer">'
+        f'<h4 style="margin:6px 0;">{html.escape(v["title"])} (女優: {html.escape(v["actress"])})</h4>'
+        f'<p style="margin:4px 0;color:#64748b;font-size:12px;">上架日期: {v.get("release_date") or "未知"}</p>'
+        f'<a href="{v["video_url"]}" target="_blank">前往觀看</a></div>'
+        for v in sorted_new
+    ])
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = f"【每日影片爬蟲報告】今日新發現 {len(sorted_new)} 部符合條件的影片"
+    msg["From"] = SENDER_EMAIL
+    msg["To"] = RECIPIENT_EMAIL
+    msg.attach(MIMEText(f"<h2>今日更新通知 (台灣時間: {get_taiwan_now_str()})</h2><p>本次新收錄 <strong>{len(sorted_new)}</strong> 部：</p>{items_html}", "html", "utf-8"))
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+            server.login(SENDER_EMAIL, SENDER_PASSWORD)
+            server.sendmail(SENDER_EMAIL, RECIPIENT_EMAIL, msg.as_string())
+        print("✅ 郵件寄送成功！")
+    except Exception as e:
+        print(f"❌ 郵件寄送失敗: {e}")
+
+async def is_cf_challenge(page):
+    try:
+        title = (await page.title()).lower()
+        if any(k in title for k in ["just a moment", "請稍候", "请稍候", "checking your browser", "challenge", "attention required", "verify you are human"]):
+            return True
+        if await page.locator('#challenge-running, #challenge-form, #cf-turnstile, iframe[src*="challenges.cloudflare.com"], #cf-challenge-running').count() > 0:
+            return True
+        return False
+    except Exception:
+        return False
+
+async def wait_until_cf_cleared(page, max_wait_sec=45):
+    for _ in range(max_wait_sec):
+        if not await is_cf_challenge(page):
+            if await page.locator('.video-img-box, a[href*="/videos/"], h1, h4, .video-info').count() > 0:
+                return True
+            title = await page.title()
+            if title.strip() and title.strip().lower() != "jable.tv":
+                return True
+        try:
+            for frame in page.frames:
+                if "challenges.cloudflare.com" in frame.url:
+                    cb = frame.locator('input[type="checkbox"], .ctp-checkbox-label, #challenge-stage')
+                    if await cb.count() > 0:
+                        await cb.first.click(timeout=2000)
+                        await page.wait_for_timeout(2000)
+                        break
+        except Exception:
+            pass
+        await page.wait_for_timeout(1000)
+    return not await is_cf_challenge(page)
+
+async def safe_navigate(page, url, is_category=True, max_retries=2):
+    for attempt in range(1, max_retries + 1):
+        try:
+            await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+            cleared = await wait_until_cf_cleared(page, max_wait_sec=40)
+            if is_category:
+                try:
+                    await page.wait_for_selector('.video-img-box, a[href*="/videos/"], div.col-6', timeout=15000)
+                except Exception:
+                    pass
+            await page.wait_for_timeout(2000)
+            if not cleared:
+                title = await page.title()
+                print(f"    ⚠️ Cloudflare 驗證超時 ({url})，當前標題: '{title}'")
+                if attempt < max_retries:
+                    await page.wait_for_timeout(3000)
+                    continue
+                return False
+            return True
+        except Exception as e:
+            print(f"    ⚠️ 導航失敗 ({url}, 第 {attempt} 次): {e}")
+            if attempt < max_retries:
+                await page.wait_for_timeout(3000)
+                continue
+    return False
+
+def extract_field_after_label(soup, label):
+    pattern = re.compile(rf"{label}\s*[:：]")
+    for node in soup.find_all(string=pattern):
+        container = node.find_parent(["div", "p", "li", "tr", "section"]) or node.parent
+        if container and container.name in ["span", "b", "strong", "label", "a"]:
+            container = container.parent
+        if container:
+            links = [
+                a.get_text(strip=True) for a in container.find_all("a")
+                if a.get_text(strip=True) and not re.search(pattern, a.get_text(strip=True))
+            ]
+            if links:
+                return ", ".join(list(dict.fromkeys(links)))
+            m = re.search(rf"{label}\s*[:：]\s*(.+)", container.get_text(" ", strip=True))
+            if m:
+                return re.split(r"\s+(?:類型|女優|番號|標籤|發行日期|發布日期|導演|片商)[:：]", m.group(1).strip())[0].strip()
+    return ""
+
+def extract_jable_release_date(detail_soup, card_sub_title=""):
+    for container in detail_soup.select(".info-header, .video-info, .header-tags, div.header-left"):
+        for s in container.find_all(["span", "p", "div"]):
+            text = s.get_text(strip=True)
+            m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", text)
+            if m:
+                return m.group(1).replace("/", "-")
+            tw_today = get_taiwan_now().date()
+            m_days = re.search(r"(\d+)\s*天前", text)
+            if m_days:
+                return str(tw_today - timedelta(days=int(m_days.group(1))))
+            m_months = re.search(r"(\d+)\s*個月前", text)
+            if m_months:
+                return str(tw_today - timedelta(days=int(m_months.group(1)) * 30))
+            m_years = re.search(r"(\d+)\s*年前", text)
+            if m_years:
+                return str(tw_today - timedelta(days=int(m_years.group(1)) * 365))
+    if card_sub_title:
+        m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", card_sub_title)
+        if m:
+            return m.group(1).replace("/", "-")
+        tw_today = get_taiwan_now().date()
+        m_days = re.search(r"(\d+)\s*天前", card_sub_title)
+        if m_days:
+            return str(tw_today - timedelta(days=int(m_days.group(1))))
+    return ""
+
+def extract_missav_release_date(soup):
+    for label in ["發行日期", "發布日期", "上映日期"]:
+        val = extract_field_after_label(soup, label)
+        m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", val)
+        if m:
+            return m.group(1).replace("/", "-")
+    for prop in ["og:release_date", "video:release_date"]:
+        meta = soup.select_one(f'meta[property="{prop}"], meta[name="{prop}"]')
+        if meta and meta.get("content"):
+            m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", meta["content"])
+            if m:
+                return m.group(1).replace("/", "-")
+    return ""
+
+async def run_scraper():
+    init_db()
+    jable_target_paths = ["/tags/pantyhose/", "/tags/black-pantyhose/", "/tags/footjob/"]
+    target_genre_keywords = ["ol", "絲襪", "丝袜", "腳交", "脚交", "足交", "戀足", "恋足", "pantyhose", "footjob"]
+    seen_urls = set()
+    newly_added_videos = []
+    run_base_time_str = get_taiwan_now_str()
+
+    async with Stealth().use_async(async_playwright()) as p:
+        browser = await p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled", "--no-sandbox", "--disable-infobars", "--disable-dev-shm-usage"]
+        )
+        try:
+            context = await browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                viewport={"width": 1920, "height": 1080},
+                locale="zh-TW",
+                timezone_id="Asia/Taipei",
+            )
+            page = await context.new_page()
+
+            # 0. Jable 首頁預熱
+            print(f"🌐 [{get_taiwan_now_str()}] 正在連線 Jable.tv 首頁預熱與建立連線憑證...")
+            await safe_navigate(page, "https://jable.tv/", is_category=False, max_retries=2)
+            await page.wait_for_timeout(3000)
+
+            # 1. 爬取 Jable.tv (前 2 頁)
+            print(f"🌐 [{get_taiwan_now_str()}] 開始掃描 Jable.tv 清單頁...")
+            for page_num in range(1, 3):
+                target_url = "https://jable.tv/categories/chinese-subtitle/" if page_num == 1 else f"https://jable.tv/categories/chinese-subtitle/{page_num}/"
+                print(f"正在掃描 Jable 第 {page_num}/2 頁: {target_url}")
+                if not await safe_navigate(page, target_url, is_category=True, max_retries=2):
+                    print(f"  ❌ 無法進入 Jable 第 {page_num} 頁，跳過該頁")
+                    continue
+                for _ in range(4):
+                    await page.evaluate("window.scrollTo(0, document.body.scrollHeight);")
+                    await page.wait_for_timeout(1000)
+                soup = BeautifulSoup(await page.content(), "html.parser")
+                boxes = soup.select(".video-img-box") or soup.select('div.col-6.col-sm-4.col-lg-3, div[class*="video-img-box"]')
+                print(f"  -> Jable 第 {page_num} 頁抓到 {len(boxes)} 個影片方塊")
+
+                for box in boxes:
+                    link_elem = box.find("a", href=True)
+                    if not link_elem or "/videos/" not in link_elem["href"]:
+                        continue
+                    full_url = link_elem["href"] if link_elem["href"].startswith("http") else f"https://jable.tv{link_elem['href']}"
+                    if full_url in seen_urls:
+                        continue
+                    seen_urls.add(full_url)
+                    sub = box.select_one(".sub-title, .inactive-color")
+                    card_sub = sub.get_text(strip=True) if sub else ""
+                    try:
+                        await page.wait_for_timeout(random.randint(1200, 2500))
+                        if not await safe_navigate(page, full_url, is_category=False, max_retries=2):
+                            continue
+                        detail = BeautifulSoup(await page.content(), "html.parser")
+                        title_elem = detail.select_one("h4") or detail.select_one("h1") or detail.find("title")
+                        video_title = title_elem.text.strip().replace(" - Jable.tv", "").strip() if title_elem else "未知標題"
+                        img_meta = detail.select_one('meta[property="og:image"]')
+                        cover_url = img_meta.get("content") if img_meta else ""
+                        actress_name = video_title.split()[-1].strip() if video_title.split() else "未知"
+                        release_date = extract_jable_release_date(detail, card_sub)
+
+                        tags_list, has_target = [], False
+                        for a_elem in detail.select("h5.tags.h6-md a[href]"):
+                            txt = a_elem.text.strip()
+                            if txt and "此作品曾在本站上傳" not in txt:
+                                tags_list.append(txt)
+                            if any(path in a_elem.get("href", "") for path in jable_target_paths):
+                                has_target = True
+                        if has_target:
+                            tags_str = ", ".join(tags_list) if tags_list else "一般"
+                            if save_video(video_title, cover_url, tags_str, actress_name, full_url, release_date, run_base_time_str):
+                                newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": full_url, "release_date": release_date})
+                                print(f"  🆕 [Jable 新收錄置頂] {video_title} (上架: {release_date or '未知'}) (標籤: {tags_str})")
+                            else:
+                                print(f"  📌 [Jable 已存在] {video_title}")
+                    except Exception as e:
+                        print(f"    ⚠️ 解析 Jable 內頁失敗 ({full_url}): {e}")
+                        continue
+
+            # 2. 爬取 MissAv (第 1 頁與第 2 頁)
+            print(f"🌐 [{get_taiwan_now_str()}] 開始掃描 MissAv (https://missav.ws/dm278/chinese-subtitle)...")
+            for page_num in range(1, 3):
+                missav_url = "https://missav.ws/dm278/chinese-subtitle" if page_num == 1 else f"https://missav.ws/dm278/chinese-subtitle?page={page_num}"
+                print(f"正在掃描 MissAv 第 {page_num}/2 頁: {missav_url}")
+                if not await safe_navigate(page, missav_url, is_category=True, max_retries=2):
+                    print(f"  ❌ 無法進入 MissAv 第 {page_num} 頁，跳過該頁")
+                    continue
+                for _ in range(4):
+                    await page.evaluate("window.scrollTo(0, document.body.scrollHeight);")
+                    await page.wait_for_timeout(1500)
+                soup = BeautifulSoup(await page.content(), "html.parser")
+                urls = []
+                for a in soup.find_all("a", href=True):
+                    href = a["href"].strip()
+                    if any(p in href for p in ["/genres/", "/tags/", "/actresses/", "/actress/", "/makers/", "/series/", "login", "search", "page="]):
+                        continue
+                    if re.search(r"[a-zA-Z0-9]+-\d+", href):
+                        full_url = (href if href.startswith("http") else f"https://missav.ws/{href.lstrip('/')}").split("?")[0].rstrip("/")
+                        if full_url not in seen_urls:
+                            seen_urls.add(full_url)
+                            urls.append(full_url)
+                print(f"  -> MissAv 第 {page_num} 頁精準辨識出 {len(urls)} 部待檢查影片")
+
+                for video_url in urls:
+                    try:
+                        await page.wait_for_timeout(random.randint(1000, 2000))
+                        if not await safe_navigate(page, video_url, is_category=False, max_retries=2):
+                            continue
+                        detail = BeautifulSoup(await page.content(), "html.parser")
+                        for tag in detail.find_all(["header", "footer"]):
+                            tag.decompose()
+                        title_elem = detail.select_one("h1") or detail.find("title")
+                        video_title = title_elem.text.strip().replace(" - MissAV", "").replace(" - MissAV.com", "").strip() if title_elem else "未知標題"
+                        img_meta = detail.select_one('meta[property="og:image"]') or detail.select_one('meta[name="twitter:image"]')
+                        cover_url = img_meta.get("content") if img_meta else ""
+                        if not cover_url:
+                            v_tag = detail.find("video")
+                            if v_tag and v_tag.get("poster"):
+                                cover_url = v_tag["poster"]
+                        actress_name = extract_field_after_label(detail, "女優") or "未知"
+                        release_date = extract_missav_release_date(detail)
+                        tags_str = extract_field_after_label(detail, "類型") or "一般"
+
+                        matched = any(kw in tags_str.lower() for kw in target_genre_keywords) or any(
+                            slug in g.get("href", "").lower()
+                            for g in detail.select('a[href*="/genres/"]')
+                            for slug in ["/ol", "/pantyhose", "/black-pantyhose", "/footjob", "/feet"]
+                        )
+                        if matched:
+                            if save_video(video_title, cover_url, tags_str, actress_name, video_url, release_date, run_base_time_str):
+                                newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": video_url, "release_date": release_date})
+                                print(f"  🆕 [MissAv 新收錄置頂] {video_title} (女優: {actress_name}) (發布: {release_date or '未知'}) (類型: {tags_str})")
+                            else:
+                                print(f"  📌 [MissAv 已存在] {video_title}")
+                        else:
+                            print(f"  ⚪ [MissAv 未符合] {video_title} (類型: {tags_str})")
+                    except Exception as e:
+                        print(f"    ⚠️ 解析 MissAv 內頁失敗 ({video_url}): {e}")
+                        continue
+
+            print(f"✅ 雙平台爬取結束！本次新收錄並置頂 {len(newly_added_videos)} 部影片")
+            sync_to_google_sheet(newly_added_videos)
+            generate_index_html()
+            send_email_report(newly_added_videos)
+        finally:
+            await browser.close()
+
+if __name__ == "__main__":
+    asyncio.run(run_scraper())
