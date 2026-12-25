@@ -308,10 +308,6 @@ def generate_index_html():
 
         ordered_sources = [k for k in source_order if k in item["sources"]]
         source_keys_attr = " ".join(ordered_sources)
-        source_badges_html = "".join([
-            f'<span class="source-badge source-{sk}">{item["sources"][sk][0]}</span>'
-            for sk in ordered_sources
-        ])
         buttons_html = "".join([
             f'<a href="{item["sources"][sk][1]}" target="_blank" class="btn btn-{sk}">前往 {item["sources"][sk][0]}</a>'
             for sk in ordered_sources
@@ -328,7 +324,6 @@ def generate_index_html():
         <div class="card{' card-new' if is_recent_new else ''}" data-is-new="{1 if is_recent_new else 0}" data-source="{source_keys_attr}" data-title="{safe_title_attr}" data-actress="{safe_actress_attr}" data-tags="{safe_tags_attr}" data-release="{release_date_str}" data-crawled="{crawled_full}">
             <div class="img-wrapper">
                 {new_badge_html}
-                <div class="source-badges">{source_badges_html}</div>
                 <img src="{cover_img}" alt="封面" loading="lazy" referrerpolicy="no-referrer">
             </div>
             <div class="card-body">
@@ -388,11 +383,6 @@ def generate_index_html():
         .img-wrapper { position: relative; width: 100%; height: 180px; background: #334155; }
         .img-wrapper img { width: 100%; height: 100%; object-fit: cover; }
         .new-badge { position: absolute; top: 8px; left: 8px; background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; z-index: 2; }
-        .source-badges { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; z-index: 2; }
-        .source-badge { color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.4); }
-        .source-jable { background: #f59e0b; }
-        .source-missav { background: #ec4899; }
-        .source-other { background: #64748b; }
         .card-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
         .title { font-size: 0.95rem; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; }
