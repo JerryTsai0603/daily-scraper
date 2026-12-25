@@ -186,8 +186,81 @@ def sync_to_google_sheet(new_videos):
     except Exception as e:
         print(f"❌ 同步 Google 試算表失敗: {e}")
 
+def detect_source(video_url):
+    url_lower = (video_url or "").lower()
+    if "jable.tv" in url_lower:
+        return "jable", "Jable"
+    if "missav" in url_lower:
+        return "missav", "MissAv"
+    return "other", "其他"
+
+def extract_video_code(title, video_url):
+    """擷取標準番號（如 MIKR-139、IPZZ-963）作為合併判定依據"""
+    pattern = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,6}-\d{2,5})(?![A-Za-z0-9])")
+    m = pattern.search(title or "")
+    if m:
+        return m.group(1).upper()
+    m = pattern.search(video_url or "")
+    if m:
+        return m.group(1).upper()
+    return (video_url or "").strip().lower()
+
+def merge_videos_by_code(raw_videos):
+    """將相同番號的跨站影片合併成同一張卡片資料"""
+    grouped = {}
+    for v in raw_videos:
+        vid_id, title, cover_url, tags, actress, video_url, release_date, created_at = v
+        code_key = extract_video_code(title, video_url)
+        source_key, source_label = detect_source(video_url)
+
+        if code_key not in grouped:
+            grouped[code_key] = {
+                "max_id": vid_id,
+                "title": title,
+                "cover_url": cover_url or "",
+                "tags_list": [],
+                "actress": (actress or "").strip(),
+                "release_date": (release_date or "").strip(),
+                "created_at": created_at or "",
+                "sources": {},  # {source_key: (source_label, video_url)}
+            }
+
+        item = grouped[code_key]
+        item["max_id"] = max(item["max_id"], vid_id)
+        if source_key not in item["sources"]:
+            item["sources"][source_key] = (source_label, video_url)
+
+        if not item["cover_url"] and cover_url:
+            item["cover_url"] = cover_url
+
+        # 優先保留較完整的女優名稱
+        cur_act = item["actress"]
+        new_act = (actress or "").strip()
+        if (not cur_act or cur_act == "未知") and new_act and new_act != "未知":
+            item["actress"] = new_act
+
+        # 優先保留有效的上架日期
+        cur_rel = item["release_date"]
+        new_rel = (release_date or "").strip()
+        if (not cur_rel or cur_rel == "未知") and new_rel and new_rel != "未知":
+            item["release_date"] = new_rel
+
+        # 保留最新的收錄時間
+        if (created_at or "") > item["created_at"]:
+            item["created_at"] = created_at or ""
+
+        # 合併兩站標籤並去重
+        if tags:
+            for t in tags.split(","):
+                t_clean = t.strip()
+                if t_clean and t_clean != "一般" and t_clean not in item["tags_list"]:
+                    item["tags_list"].append(t_clean)
+
+    return list(grouped.values())
+
 def generate_index_html():
-    videos = get_all_videos()
+    raw_videos = get_all_videos()
+    merged_videos = merge_videos_by_code(raw_videos)
     all_actresses = set()
     all_tags_set = set()
     cards_html = ""
@@ -204,44 +277,58 @@ def generate_index_html():
             return False
 
     # 雙層排序：1. 新收錄優先 -> 2. 上架時間由新到舊（未知排最後） -> 3. 收錄時間由新到舊
-    def video_sort_key(v):
-        vid_id, _, _, _, _, _, release_date, created_at = v
-        is_new_flag = 1 if check_is_new(created_at) else 0
-        rel_clean = (release_date or "").strip()
+    def video_sort_key(item):
+        is_new_flag = 1 if check_is_new(item["created_at"]) else 0
+        rel_clean = item["release_date"]
         rel_sort_val = rel_clean if (rel_clean and rel_clean != "未知") else "0000-00-00"
-        return (is_new_flag, rel_sort_val, created_at or "", vid_id)
+        return (is_new_flag, rel_sort_val, item["created_at"], item["max_id"])
 
-    for v in sorted(videos, key=video_sort_key, reverse=True):
-        _, title, cover_url, tags, actress, video_url, release_date, created_at = v
-        actress_display = actress.strip() if actress and actress.strip() else "未知/多人"
-        if actress:
-            for act in actress.split(","):
+    source_order = ["jable", "missav", "other"]
+
+    for item in sorted(merged_videos, key=video_sort_key, reverse=True):
+        title = item["title"]
+        cover_img = item["cover_url"] or "https://via.placeholder.com/300x180?text=No+Cover"
+        actress_raw = item["actress"]
+        actress_display = actress_raw if actress_raw else "未知/多人"
+        if actress_raw:
+            for act in actress_raw.split(","):
                 cleaned_act = act.strip()
                 if cleaned_act and cleaned_act != "未知":
                     all_actresses.add(cleaned_act)
-        if tags:
-            for t in tags.split(","):
-                cleaned_tag = t.strip()
-                if cleaned_tag and cleaned_tag != "一般":
-                    all_tags_set.add(cleaned_tag)
 
-        crawled_full = created_at or ""
-        release_date_str = release_date.strip() if release_date and release_date.strip() else "未知"
-        cover_img = cover_url or "https://via.placeholder.com/300x180?text=No+Cover"
+        tags_list = item["tags_list"]
+        for t in tags_list:
+            all_tags_set.add(t)
+        tags_str = ", ".join(tags_list) if tags_list else "無標籤"
+
+        crawled_full = item["created_at"]
+        release_date_str = item["release_date"] if item["release_date"] else "未知"
         is_recent_new = check_is_new(crawled_full)
         new_badge_html = '<span class="new-badge">🆕 新收錄</span>' if is_recent_new else ""
+
+        ordered_sources = [k for k in source_order if k in item["sources"]]
+        source_keys_attr = " ".join(ordered_sources)
+        source_badges_html = "".join([
+            f'<span class="source-badge source-{sk}">{item["sources"][sk][0]}</span>'
+            for sk in ordered_sources
+        ])
+        buttons_html = "".join([
+            f'<a href="{item["sources"][sk][1]}" target="_blank" class="btn btn-{sk}">前往 {item["sources"][sk][0]}</a>'
+            for sk in ordered_sources
+        ])
 
         safe_title_attr = html.escape(title.lower(), quote=True)
         safe_title_text = html.escape(title)
         safe_actress_attr = html.escape(actress_display.lower(), quote=True)
         safe_actress_text = html.escape(actress_display)
-        safe_tags_attr = html.escape((tags or "").lower(), quote=True)
-        safe_tags_text = html.escape(tags or "無標籤")
+        safe_tags_attr = html.escape(tags_str.lower(), quote=True)
+        safe_tags_text = html.escape(tags_str)
 
         cards_html += f"""
-        <div class="card{' card-new' if is_recent_new else ''}" data-is-new="{1 if is_recent_new else 0}" data-title="{safe_title_attr}" data-actress="{safe_actress_attr}" data-tags="{safe_tags_attr}" data-release="{release_date_str}" data-crawled="{crawled_full}">
+        <div class="card{' card-new' if is_recent_new else ''}" data-is-new="{1 if is_recent_new else 0}" data-source="{source_keys_attr}" data-title="{safe_title_attr}" data-actress="{safe_actress_attr}" data-tags="{safe_tags_attr}" data-release="{release_date_str}" data-crawled="{crawled_full}">
             <div class="img-wrapper">
                 {new_badge_html}
+                <div class="source-badges">{source_badges_html}</div>
                 <img src="{cover_img}" alt="封面" loading="lazy" referrerpolicy="no-referrer">
             </div>
             <div class="card-body">
@@ -253,7 +340,7 @@ def generate_index_html():
                 <div class="crawled-time">🕒 收錄時間 (台灣): {crawled_full}</div>
                 <div class="tags" title="{safe_tags_attr}">🏷️ {safe_tags_text}</div>
                 <div class="footer">
-                    <a href="{video_url}" target="_blank" class="btn">前往觀看</a>
+                    {buttons_html}
                 </div>
             </div>
         </div>
@@ -300,7 +387,12 @@ def generate_index_html():
         .card-new { border-color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.25); }
         .img-wrapper { position: relative; width: 100%; height: 180px; background: #334155; }
         .img-wrapper img { width: 100%; height: 100%; object-fit: cover; }
-        .new-badge { position: absolute; top: 8px; left: 8px; background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; }
+        .new-badge { position: absolute; top: 8px; left: 8px; background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; z-index: 2; }
+        .source-badges { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; z-index: 2; }
+        .source-badge { color: #fff; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.4); }
+        .source-jable { background: #f59e0b; }
+        .source-missav { background: #ec4899; }
+        .source-other { background: #64748b; }
         .card-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
         .title { font-size: 0.95rem; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; }
@@ -308,23 +400,26 @@ def generate_index_html():
         .date { color: #94a3b8; }
         .crawled-time { font-size: 0.72rem; color: #64748b; }
         .tags { font-size: 0.75rem; color: #94a3b8; background: #0f172a; padding: 4px 8px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .footer { display: flex; justify-content: flex-end; margin-top: auto; }
-        .btn { background: #0284c7; color: #fff; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 0.85rem; }
-        .btn:hover { background: #0369a1; }
+        .footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+        .btn { background: #0284c7; color: #fff; text-decoration: none; padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 500; }
+        .btn-jable { background: #d97706; }
+        .btn-jable:hover { background: #b45309; }
+        .btn-missav { background: #db2777; }
+        .btn-missav:hover { background: #be185d; }
         .empty-msg { text-align: center; grid-column: 1 / -1; color: #94a3b8; padding: 40px; display: none; }
     </style>
 </head>
 <body>
     <div class="header">
         <h1>Jable & MissAv 影片自動典藏庫</h1>
-        <p>目前庫存 <span id="total-count">{total_count}</span> 部影片 | 篩選顯示 <span id="visible-count">{visible_count}</span> 部</p>
+        <p>目前庫存 <span id="total-count">{total_count}</span> 部不重複影片 | 篩選顯示 <span id="visible-count">{visible_count}</span> 部</p>
         <div class="build-time">🕒 最後更新時間 (台灣時間): {build_time}</div>
     </div>
     <div class="filter-panel">
         <div class="filter-row">
             <div class="filter-item">
                 <label for="search-input">🔍 番號/片名搜尋:</label>
-                <input type="text" id="search-input" class="search-box" placeholder="輸入番號、片名或女優 (例: IPZZ-963)">
+                <input type="text" id="search-input" class="search-box" placeholder="輸入番號、片名或女優 (例: MIKR-139)">
             </div>
             <button class="reset-btn" onclick="resetFilters()">重設條件</button>
         </div>
@@ -332,6 +427,14 @@ def generate_index_html():
             <div class="checkbox-container">{checkboxes_html}</div>
         </div>
         <div class="filter-row">
+            <div class="filter-item">
+                <label for="source-select">來源篩選:</label>
+                <select id="source-select">
+                    <option value="">全部來源</option>
+                    <option value="jable">Jable</option>
+                    <option value="missav">MissAv</option>
+                </select>
+            </div>
             <div class="filter-item">
                 <label for="actress-select">女優篩選:</label>
                 <select id="actress-select"><option value="">全部女優</option>{actress_options}</select>
@@ -355,6 +458,7 @@ def generate_index_html():
     <script>
         const searchInput = document.getElementById('search-input');
         const keywordCheckboxes = document.querySelectorAll('input[name="keyword"]');
+        const sourceSelect = document.getElementById('source-select');
         const actressSelect = document.getElementById('actress-select');
         const sortSelect = document.getElementById('sort-select');
         const visibleCountSpan = document.getElementById('visible-count');
@@ -365,13 +469,16 @@ def generate_index_html():
         function applyFilter() {
             const query = searchInput.value.trim().toLowerCase();
             const selectedKeywords = Array.from(keywordCheckboxes).filter(cb => cb.checked).map(cb => cb.value.toLowerCase());
+            const sourceVal = sourceSelect.value.trim().toLowerCase();
             const actressVal = actressSelect.value.trim().toLowerCase();
             let visible = 0;
             cards.forEach(card => {
                 const title = card.dataset.title || '';
+                const sources = (card.dataset.source || '').split(' ');
                 const actress = card.dataset.actress || '';
                 const tags = card.dataset.tags || '';
                 const ok = (!query || title.includes(query) || actress.includes(query))
+                    && (!sourceVal || sources.includes(sourceVal))
                     && (selectedKeywords.length === 0 || selectedKeywords.some(kw => tags.includes(kw)))
                     && (!actressVal || actress.includes(actressVal));
                 card.style.display = ok ? 'flex' : 'none';
@@ -402,6 +509,7 @@ def generate_index_html():
         function resetFilters() {
             searchInput.value = '';
             keywordCheckboxes.forEach(cb => cb.checked = false);
+            sourceSelect.value = '';
             actressSelect.value = '';
             sortSelect.value = 'new-release-desc';
             applySort();
@@ -410,6 +518,7 @@ def generate_index_html():
 
         searchInput.addEventListener('input', applyFilter);
         keywordCheckboxes.forEach(cb => cb.addEventListener('change', applyFilter));
+        sourceSelect.addEventListener('change', applyFilter);
         actressSelect.addEventListener('change', applyFilter);
         sortSelect.addEventListener('change', () => { applySort(); applyFilter(); });
         applySort();
@@ -421,8 +530,8 @@ def generate_index_html():
 
     html_content = (
         html_template
-        .replace("{total_count}", str(len(videos)))
-        .replace("{visible_count}", str(len(videos)))
+        .replace("{total_count}", str(len(merged_videos)))
+        .replace("{visible_count}", str(len(merged_videos)))
         .replace("{build_time}", current_build_time)
         .replace("{checkboxes_html}", checkboxes_html)
         .replace("{actress_options}", actress_options)
@@ -431,7 +540,7 @@ def generate_index_html():
 
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(html_content)
-    print(f"✅ 已產出 index.html（共 {len(videos)} 部，台灣時間: {current_build_time}）")
+    print(f"✅ 已產出 index.html（原始 {len(raw_videos)} 筆，依番號合併為 {len(merged_videos)} 部，台灣時間: {current_build_time}）")
 
 def send_email_report(new_videos):
     if not new_videos or not SENDER_EMAIL or not SENDER_PASSWORD:
