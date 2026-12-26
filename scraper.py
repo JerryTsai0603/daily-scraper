@@ -33,6 +33,67 @@ RECIPIENT_EMAIL = os.getenv("RECIPIENT_EMAIL", "edgedge0603@gmail.com")
 SENDER_EMAIL = os.getenv("SENDER_EMAIL")
 SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
 
+# 雙平台共通目標關鍵字設定（絲襪 / 黑絲 / 腳交 / OL / 戀足 / NTR / 劇情 / 女教師 / 女上司）
+TARGET_SUBSTR_KEYWORDS = [
+    "絲襪", "丝袜", "黑絲", "黑丝",
+    "腳交", "脚交", "足交", "戀足", "恋足",
+    "寢取", "寝取",
+    "劇情", "剧情",
+    "女教師", "女教师",
+    "女上司",
+    "pantyhose", "footjob", "foot-fetish", "female-teacher", "female-boss",
+]
+# 短英文關鍵字改用英數邊界比對，避免誤判（例如 school 不會誤中 ol）
+TARGET_WORD_PATTERNS = [
+    re.compile(r"(?<![a-z0-9])ol(?![a-z0-9])"),
+    re.compile(r"(?<![a-z0-9])ntr(?![a-z0-9])"),
+    re.compile(r"(?<![a-z0-9])feet(?![a-z0-9])"),
+    re.compile(r"(?<![a-z0-9])drama(?![a-z0-9])"),
+]
+
+JABLE_TARGET_PATHS = [
+    "/tags/pantyhose/",
+    "/tags/black-pantyhose/",
+    "/tags/footjob/",
+    "/tags/ol/",
+    "/tags/feet/",
+    "/tags/foot-fetish/",
+    "/tags/ntr/",
+    "/tags/story/",
+    "/tags/drama/",
+    "/tags/female-teacher/",
+    "/tags/female-boss/",
+]
+
+MISSAV_REQUIRED_CHINESE = ["中文", "中文字幕"]
+MISSAV_TARGET_SLUGS = [
+    "/pantyhose",
+    "/black-pantyhose",
+    "/footjob",
+    "/ol",
+    "/feet",
+    "/foot-fetish",
+    "/ntr",
+    "/drama",
+    "/story",
+    "/female-teacher",
+    "/female-boss",
+]
+
+def matches_target_keywords(text, hrefs=None, target_slugs=None):
+    """比對標籤文字或連結路徑是否命中目標關鍵字"""
+    text_lower = (text or "").lower()
+    if any(kw in text_lower for kw in TARGET_SUBSTR_KEYWORDS):
+        return True
+    if any(pat.search(text_lower) for pat in TARGET_WORD_PATTERNS):
+        return True
+    if hrefs and target_slugs:
+        for h in hrefs:
+            h_lower = (h or "").lower()
+            if any(slug in h_lower for slug in target_slugs):
+                return True
+    return False
+
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
@@ -484,13 +545,15 @@ def generate_index_html():
                 const isNewA = Number(a.dataset.isNew || 0), isNewB = Number(b.dataset.isNew || 0);
                 const cA = a.dataset.crawled || '', cB = b.dataset.crawled || '';
                 const rA = a.dataset.release || '', rB = b.dataset.release || '';
-                const vA = (rA && rA !== '未知') ? rA : '0000-00-00';
-                const vB = (rB && rB !== '未知') ? rB : '0000-00-00';
-                if (mode === 'new-release-desc') return (isNewB - isNewA) || vB.localeCompare(vA) || cB.localeCompare(cA);
+                const vDescA = (rA && rA !== '未知') ? rA : '0000-00-00';
+                const vDescB = (rB && rB !== '未知') ? rB : '0000-00-00';
+                const vAscA = (rA && rA !== '未知') ? rA : '9999-99-99';
+                const vAscB = (rB && rB !== '未知') ? rB : '9999-99-99';
+                if (mode === 'new-release-desc') return (isNewB - isNewA) || vDescB.localeCompare(vDescA) || cB.localeCompare(cA);
                 if (mode === 'crawled-desc') return cB.localeCompare(cA);
                 if (mode === 'crawled-asc') return cA.localeCompare(cB);
-                if (mode === 'release-desc') return vB.localeCompare(vA) || cB.localeCompare(cA);
-                if (mode === 'release-asc') return vA.localeCompare(vB) || cA.localeCompare(cB);
+                if (mode === 'release-desc') return vDescB.localeCompare(vDescA) || cB.localeCompare(cA);
+                if (mode === 'release-asc') return vAscA.localeCompare(vAscB) || cA.localeCompare(cB);
                 return 0;
             });
             sorted.forEach(card => grid.appendChild(card));
@@ -619,22 +682,26 @@ async def safe_navigate(page, url, is_category=True, max_retries=2):
                 continue
     return False
 
-def extract_field_after_label(soup, label):
-    pattern = re.compile(rf"{label}\s*[:：]")
-    for node in soup.find_all(string=pattern):
-        container = node.find_parent(["div", "p", "li", "tr", "section"]) or node.parent
-        if container and container.name in ["span", "b", "strong", "label", "a"]:
-            container = container.parent
-        if container:
-            links = [
-                a.get_text(strip=True) for a in container.find_all("a")
-                if a.get_text(strip=True) and not re.search(pattern, a.get_text(strip=True))
-            ]
-            if links:
-                return ", ".join(list(dict.fromkeys(links)))
-            m = re.search(rf"{label}\s*[:：]\s*(.+)", container.get_text(" ", strip=True))
-            if m:
-                return re.split(r"\s+(?:類型|女優|番號|標籤|發行日期|發布日期|導演|片商)[:：]", m.group(1).strip())[0].strip()
+def extract_field_after_label(soup, labels):
+    """依欄位標籤（支援繁／簡體多個候選名稱）擷取對應內容"""
+    if isinstance(labels, str):
+        labels = [labels]
+    for label in labels:
+        pattern = re.compile(rf"{label}\s*[:：]")
+        for node in soup.find_all(string=pattern):
+            container = node.find_parent(["div", "p", "li", "tr", "section"]) or node.parent
+            if container and container.name in ["span", "b", "strong", "label", "a"]:
+                container = container.parent
+            if container:
+                links = [
+                    a.get_text(strip=True) for a in container.find_all("a")
+                    if a.get_text(strip=True) and not re.search(pattern, a.get_text(strip=True))
+                ]
+                if links:
+                    return ", ".join(list(dict.fromkeys(links)))
+                m = re.search(rf"{label}\s*[:：]\s*(.+)", container.get_text(" ", strip=True))
+                if m:
+                    return re.split(r"\s+(?:類型|类型|女優|女优|番號|番号|標籤|标签|發行日期|发行日期|發布日期|发布日期|導演|导演|片商)[:：]", m.group(1).strip())[0].strip()
     return ""
 
 def extract_jable_release_date(detail_soup, card_sub_title=""):
@@ -665,8 +732,8 @@ def extract_jable_release_date(detail_soup, card_sub_title=""):
     return ""
 
 def extract_missav_release_date(soup):
-    for label in ["發行日期", "發布日期", "上映日期"]:
-        val = extract_field_after_label(soup, label)
+    val = extract_field_after_label(soup, ["發行日期", "发行日期", "發布日期", "发布日期", "上映日期"])
+    if val:
         m = re.search(r"\b(20\d{2}[-/]\d{2}[-/]\d{2})\b", val)
         if m:
             return m.group(1).replace("/", "-")
@@ -680,12 +747,6 @@ def extract_missav_release_date(soup):
 
 async def run_scraper():
     init_db()
-    jable_target_paths = ["/tags/pantyhose/", "/tags/black-pantyhose/", "/tags/footjob/"]
-
-    # MissAv 嚴格篩選：必須同時具備「中文」且具備「絲襪 / 黑絲 / 腳交」
-    missav_required_chinese = ["中文", "中文字幕"]
-    missav_target_keywords = ["絲襪", "丝袜", "黑絲", "黑丝", "腳交", "脚交", "足交", "pantyhose", "footjob"]
-    missav_target_slugs = ["/pantyhose", "/black-pantyhose", "/footjob"]
 
     missav_sources = [
         ("中文字幕", "https://missav.ws/dm278/chinese-subtitle"),
@@ -698,7 +759,13 @@ async def run_scraper():
     async with Stealth().use_async(async_playwright()) as p:
         browser = await p.chromium.launch(
             headless=True,
-            args=["--disable-blink-features=AutomationControlled", "--no-sandbox", "--disable-infobars", "--disable-dev-shm-usage"]
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-infobars",
+                "--disable-dev-shm-usage",
+                "--lang=zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+            ]
         )
         try:
             context = await browser.new_context(
@@ -751,15 +818,18 @@ async def run_scraper():
                         actress_name = video_title.split()[-1].strip() if video_title.split() else "未知"
                         release_date = extract_jable_release_date(detail, card_sub)
 
-                        tags_list, has_target = [], False
+                        tags_list = []
+                        tag_hrefs = []
                         for a_elem in detail.select("h5.tags.h6-md a[href]"):
                             txt = a_elem.text.strip()
                             if txt and "此作品曾在本站上傳" not in txt:
                                 tags_list.append(txt)
-                            if any(path in a_elem.get("href", "") for path in jable_target_paths):
-                                has_target = True
+                            tag_hrefs.append(a_elem.get("href", ""))
+
+                        tags_str = ", ".join(tags_list) if tags_list else "一般"
+                        has_target = matches_target_keywords(tags_str, tag_hrefs, JABLE_TARGET_PATHS)
+
                         if has_target:
-                            tags_str = ", ".join(tags_list) if tags_list else "一般"
                             if save_video(video_title, cover_url, tags_str, actress_name, full_url, release_date, run_base_time_str):
                                 newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": full_url, "release_date": release_date})
                                 print(f"  🆕 [Jable 新收錄置頂] {video_title} (上架: {release_date or '未知'}) (標籤: {tags_str})")
@@ -810,17 +880,29 @@ async def run_scraper():
                                 v_tag = detail.find("video")
                                 if v_tag and v_tag.get("poster"):
                                     cover_url = v_tag["poster"]
-                            actress_name = extract_field_after_label(detail, "女優") or "未知"
+
+                            # 女優解析（含繁簡標籤與連結 fallback）
+                            actress_name = extract_field_after_label(detail, ["女優", "女优"])
+                            if not actress_name:
+                                actress_elems = detail.select('a[href*="/actresses/"], a[href*="/actress/"]')
+                                actresses = [a.get_text(strip=True) for a in actress_elems if a.get_text(strip=True)]
+                                actress_name = ", ".join(list(dict.fromkeys(actresses))) if actresses else "未知"
+
                             release_date = extract_missav_release_date(detail)
-                            tags_str = extract_field_after_label(detail, "類型") or "一般"
+
+                            # 類型標籤解析（含繁簡標籤與連結 fallback）
+                            tags_str = extract_field_after_label(detail, ["類型", "类型"])
+                            if not tags_str:
+                                genre_elems = detail.select('a[href*="/genres/"]')
+                                genres_list = [g.get_text(strip=True) for g in genre_elems if g.get_text(strip=True)]
+                                tags_str = ", ".join(list(dict.fromkeys(genres_list))) if genres_list else "一般"
 
                             tags_lower = tags_str.lower()
                             genre_hrefs = [g.get("href", "").lower() for g in detail.select('a[href*="/genres/"]')]
 
-                            has_chinese = any(kw in tags_lower for kw in missav_required_chinese) or any("chinese-subtitle" in h for h in genre_hrefs)
-                            has_target_feature = any(kw in tags_lower for kw in missav_target_keywords) or any(
-                                slug in h for h in genre_hrefs for slug in missav_target_slugs
-                            )
+                            # MissAv 嚴格篩選：必須同時具備「中文」且命中目標關鍵字
+                            has_chinese = any(kw in tags_lower for kw in MISSAV_REQUIRED_CHINESE) or any("chinese-subtitle" in h for h in genre_hrefs)
+                            has_target_feature = matches_target_keywords(tags_str, genre_hrefs, MISSAV_TARGET_SLUGS)
                             matched = has_chinese and has_target_feature
 
                             if matched:
