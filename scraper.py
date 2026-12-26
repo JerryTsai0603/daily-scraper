@@ -681,7 +681,12 @@ def extract_missav_release_date(soup):
 async def run_scraper():
     init_db()
     jable_target_paths = ["/tags/pantyhose/", "/tags/black-pantyhose/", "/tags/footjob/"]
-    target_genre_keywords = ["ol", "絲襪", "丝袜", "腳交", "脚交", "足交", "戀足", "恋足", "pantyhose", "footjob"]
+
+    # MissAv 嚴格篩選：必須同時具備「中文」且具備「絲襪 / 黑絲 / 腳交」
+    missav_required_chinese = ["中文", "中文字幕"]
+    missav_target_keywords = ["絲襪", "丝袜", "黑絲", "黑丝", "腳交", "脚交", "足交", "pantyhose", "footjob"]
+    missav_target_slugs = ["/pantyhose", "/black-pantyhose", "/footjob"]
+
     missav_sources = [
         ("中文字幕", "https://missav.ws/dm278/chinese-subtitle"),
         ("最新發售", "https://missav.ws/dm635/release"),
@@ -809,11 +814,15 @@ async def run_scraper():
                             release_date = extract_missav_release_date(detail)
                             tags_str = extract_field_after_label(detail, "類型") or "一般"
 
-                            matched = any(kw in tags_str.lower() for kw in target_genre_keywords) or any(
-                                slug in g.get("href", "").lower()
-                                for g in detail.select('a[href*="/genres/"]')
-                                for slug in ["/ol", "/pantyhose", "/black-pantyhose", "/footjob", "/feet"]
+                            tags_lower = tags_str.lower()
+                            genre_hrefs = [g.get("href", "").lower() for g in detail.select('a[href*="/genres/"]')]
+
+                            has_chinese = any(kw in tags_lower for kw in missav_required_chinese) or any("chinese-subtitle" in h for h in genre_hrefs)
+                            has_target_feature = any(kw in tags_lower for kw in missav_target_keywords) or any(
+                                slug in h for h in genre_hrefs for slug in missav_target_slugs
                             )
+                            matched = has_chinese and has_target_feature
+
                             if matched:
                                 if save_video(video_title, cover_url, tags_str, actress_name, video_url, release_date, run_base_time_str):
                                     newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": video_url, "release_date": release_date})
