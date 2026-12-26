@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import asyncio
 import sqlite3
@@ -33,22 +34,20 @@ RECIPIENT_EMAIL = os.getenv("RECIPIENT_EMAIL", "edgedge0603@gmail.com")
 SENDER_EMAIL = os.getenv("SENDER_EMAIL")
 SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
 
-# 雙平台共通目標關鍵字設定（絲襪 / 黑絲 / 腳交 / OL / 戀足 / NTR / 劇情 / 女教師 / 女上司）
+# 必要條件：雙平台皆必須具備「中文」關鍵字（再搭配下方任一目標關鍵字）
+REQUIRED_CHINESE_KEYWORDS = ["中文", "中文字幕"]
+REQUIRED_CHINESE_SLUGS = ["chinese-subtitle"]
+
+# 雙平台共通目標關鍵字設定（絲襪 / 黑絲 / 腳交 / OL / 戀足）
 TARGET_SUBSTR_KEYWORDS = [
     "絲襪", "丝袜", "黑絲", "黑丝",
     "腳交", "脚交", "足交", "戀足", "恋足",
-    "寢取", "寝取",
-    "劇情", "剧情",
-    "女教師", "女教师",
-    "女上司",
-    "pantyhose", "footjob", "foot-fetish", "female-teacher", "female-boss",
+    "pantyhose", "footjob", "foot-fetish",
 ]
 # 短英文關鍵字改用英數邊界比對，避免誤判（例如 school 不會誤中 ol）
 TARGET_WORD_PATTERNS = [
     re.compile(r"(?<![a-z0-9])ol(?![a-z0-9])"),
-    re.compile(r"(?<![a-z0-9])ntr(?![a-z0-9])"),
     re.compile(r"(?<![a-z0-9])feet(?![a-z0-9])"),
-    re.compile(r"(?<![a-z0-9])drama(?![a-z0-9])"),
 ]
 
 JABLE_TARGET_PATHS = [
@@ -58,14 +57,8 @@ JABLE_TARGET_PATHS = [
     "/tags/ol/",
     "/tags/feet/",
     "/tags/foot-fetish/",
-    "/tags/ntr/",
-    "/tags/story/",
-    "/tags/drama/",
-    "/tags/female-teacher/",
-    "/tags/female-boss/",
 ]
 
-MISSAV_REQUIRED_CHINESE = ["中文", "中文字幕"]
 MISSAV_TARGET_SLUGS = [
     "/pantyhose",
     "/black-pantyhose",
@@ -73,12 +66,19 @@ MISSAV_TARGET_SLUGS = [
     "/ol",
     "/feet",
     "/foot-fetish",
-    "/ntr",
-    "/drama",
-    "/story",
-    "/female-teacher",
-    "/female-boss",
 ]
+
+def has_chinese_keyword(text, hrefs=None, title=""):
+    """檢查是否具備必要條件「中文」（標籤、標題或連結路徑）"""
+    combined = f"{text or ''} {title or ''}".lower()
+    if any(kw in combined for kw in REQUIRED_CHINESE_KEYWORDS):
+        return True
+    if hrefs:
+        for h in hrefs:
+            h_lower = (h or "").lower()
+            if any(slug in h_lower for slug in REQUIRED_CHINESE_SLUGS):
+                return True
+    return False
 
 def matches_target_keywords(text, hrefs=None, target_slugs=None):
     """比對標籤文字或連結路徑是否命中目標關鍵字"""
@@ -93,6 +93,21 @@ def matches_target_keywords(text, hrefs=None, target_slugs=None):
             if any(slug in h_lower for slug in target_slugs):
                 return True
     return False
+
+def matches_all_conditions(text, hrefs=None, target_slugs=None, title=""):
+    """嚴格雙條件 (AND)：必須同時具備「中文」且命中至少一個目標關鍵字"""
+    return (
+        has_chinese_keyword(text, hrefs=hrefs, title=title)
+        and matches_target_keywords(text, hrefs=hrefs, target_slugs=target_slugs)
+    )
+
+def item_matches_current_rules(item):
+    """
+    依目前最新的爬蟲關鍵字與平台規則，判斷合併後的影片是否應顯示於 index.html。
+    （videos.db 仍完整保留歷史庫存，日後若調整關鍵字規則會自動重新篩選顯示）
+    """
+    tags_text = ", ".join(item["tags_list"])
+    return matches_all_conditions(tags_text, title=item.get("title", ""))
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -321,7 +336,10 @@ def merge_videos_by_code(raw_videos):
 
 def generate_index_html():
     raw_videos = get_all_videos()
-    merged_videos = merge_videos_by_code(raw_videos)
+    all_merged_videos = merge_videos_by_code(raw_videos)
+    # 依目前最新的爬蟲關鍵字與「中文」必要條件刷新顯示清單（不刪除資料庫歷史庫存）
+    merged_videos = [item for item in all_merged_videos if item_matches_current_rules(item)]
+
     all_actresses = set()
     all_tags_set = set()
     cards_html = ""
@@ -463,7 +481,7 @@ def generate_index_html():
 <body>
     <div class="header">
         <h1>Jable & MissAv 影片自動典藏庫</h1>
-        <p>目前庫存 <span id="total-count">{total_count}</span> 部不重複影片 | 篩選顯示 <span id="visible-count">{visible_count}</span> 部</p>
+        <p>目前符合規則 <span id="total-count">{total_count}</span> 部不重複影片 | 篩選顯示 <span id="visible-count">{visible_count}</span> 部</p>
         <div class="build-time">🕒 最後更新時間 (台灣時間): {build_time}</div>
     </div>
     <div class="filter-panel">
@@ -593,7 +611,10 @@ def generate_index_html():
 
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(html_content)
-    print(f"✅ 已產出 index.html（原始 {len(raw_videos)} 筆，依番號合併為 {len(merged_videos)} 部，台灣時間: {current_build_time}）")
+    print(
+        f"✅ 已產出 index.html（資料庫原始 {len(raw_videos)} 筆 → 依番號合併 {len(all_merged_videos)} 部 → "
+        f"符合最新規則顯示 {len(merged_videos)} 部，台灣時間: {current_build_time}）"
+    )
 
 def send_email_report(new_videos):
     if not new_videos or not SENDER_EMAIL or not SENDER_PASSWORD:
@@ -827,9 +848,12 @@ async def run_scraper():
                             tag_hrefs.append(a_elem.get("href", ""))
 
                         tags_str = ", ".join(tags_list) if tags_list else "一般"
-                        has_target = matches_target_keywords(tags_str, tag_hrefs, JABLE_TARGET_PATHS)
+                        # Jable 嚴格雙條件：必須具備「中文」且命中目標關鍵字
+                        matched = matches_all_conditions(tags_str, hrefs=tag_hrefs, target_slugs=JABLE_TARGET_PATHS, title=video_title)
 
-                        if has_target:
+                        if matched:
+                            if not any(kw in tags_str for kw in REQUIRED_CHINESE_KEYWORDS):
+                                tags_str = f"中文字幕, {tags_str}" if tags_str != "一般" else "中文字幕"
                             if save_video(video_title, cover_url, tags_str, actress_name, full_url, release_date, run_base_time_str):
                                 newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": full_url, "release_date": release_date})
                                 print(f"  🆕 [Jable 新收錄置頂] {video_title} (上架: {release_date or '未知'}) (標籤: {tags_str})")
@@ -897,15 +921,14 @@ async def run_scraper():
                                 genres_list = [g.get_text(strip=True) for g in genre_elems if g.get_text(strip=True)]
                                 tags_str = ", ".join(list(dict.fromkeys(genres_list))) if genres_list else "一般"
 
-                            tags_lower = tags_str.lower()
                             genre_hrefs = [g.get("href", "").lower() for g in detail.select('a[href*="/genres/"]')]
 
-                            # MissAv 嚴格篩選：必須同時具備「中文」且命中目標關鍵字
-                            has_chinese = any(kw in tags_lower for kw in MISSAV_REQUIRED_CHINESE) or any("chinese-subtitle" in h for h in genre_hrefs)
-                            has_target_feature = matches_target_keywords(tags_str, genre_hrefs, MISSAV_TARGET_SLUGS)
-                            matched = has_chinese and has_target_feature
+                            # MissAv 嚴格雙條件：必須同時具備「中文」且命中目標關鍵字
+                            matched = matches_all_conditions(tags_str, hrefs=genre_hrefs, target_slugs=MISSAV_TARGET_SLUGS, title=video_title)
 
                             if matched:
+                                if not any(kw in tags_str for kw in REQUIRED_CHINESE_KEYWORDS):
+                                    tags_str = f"中文字幕, {tags_str}" if tags_str != "一般" else "中文字幕"
                                 if save_video(video_title, cover_url, tags_str, actress_name, video_url, release_date, run_base_time_str):
                                     newly_added_videos.append({"title": video_title, "cover_url": cover_url, "tags": tags_str, "actress": actress_name, "video_url": video_url, "release_date": release_date})
                                     print(f"  🆕 [MissAv-{source_name} 新收錄置頂] {video_title} (女優: {actress_name}) (發布: {release_date or '未知'}) (類型: {tags_str})")
@@ -925,4 +948,8 @@ async def run_scraper():
             await browser.close()
 
 if __name__ == "__main__":
-    asyncio.run(run_scraper())
+    if "--refresh-index" in sys.argv:
+        init_db()
+        generate_index_html()
+    else:
+        asyncio.run(run_scraper())
